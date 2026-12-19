@@ -1,6 +1,6 @@
 //! HTTP の口。`POST /redact` (PDF → 1 ページ目を黒塗りした JPEG)、`POST /extract` (PDF → 配車の
 //! 14 項目の JSON)、`POST /extract/etc-card` (ETC コーポレートカード発行明細書の PDF → カードの行の
-//! JSON) と `GET /health`。
+//! JSON)、`POST /extract/vehicle-document` (車両の手続きの書類の PDF → 登録番号) と `GET /health`。
 //!
 //! エラーは `{"error": "<固定コード>", "detail": "..."}`。呼び手 (notify-worker) はコードで
 //! rust の状態に対応づける (Cloud Run 自体の 503 と区別するため status だけに頼らない):
@@ -47,6 +47,7 @@ pub fn router(state: AppState) -> Router {
         .route("/redact", post(redact))
         .route("/extract", post(extract))
         .route("/extract/etc-card", post(extract_etc_card))
+        .route("/extract/vehicle-document", post(extract_vehicle_document))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .with_state(Arc::new(state))
 }
@@ -208,7 +209,7 @@ async fn extract(
     Ok(Json(serde_json::json!({ "logistics": fields })).into_response())
 }
 
-/// 抽出の失敗を 502 `gemini` / `parse` にする (`/extract` と `/extract/etc-card` で共通)。
+/// 抽出の失敗を 502 `gemini` / `parse` にする (`/extract*` で共通)。
 fn extract_error(e: ExtractError) -> ApiError {
     let code = match e {
         ExtractError::Gemini(_) => "gemini",
@@ -232,4 +233,20 @@ async fn extract_etc_card(
     let total_ms = t_total.elapsed().as_millis() as u64;
     tracing::info!(total_ms, "extract_etc_card_ok");
     Ok(Json(statement).into_response())
+}
+
+/// 車両の手続きの書類 → `{"vehicle_numbers": [...]}`。
+async fn extract_vehicle_document(
+    State(state): State<Arc<AppState>>,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let t_total = Instant::now();
+    let gemini = check_pdf(&state, &body)?;
+    let document = gemini
+        .extract_vehicle_document(&body)
+        .await
+        .map_err(extract_error)?;
+    let total_ms = t_total.elapsed().as_millis() as u64;
+    tracing::info!(total_ms, "extract_vehicle_document_ok");
+    Ok(Json(document).into_response())
 }
