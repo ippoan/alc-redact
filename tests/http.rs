@@ -352,7 +352,11 @@ async fn extract_unparsable_text_is_502_parse() {
 }
 
 async fn post_etc_card(app: Router, body: Vec<u8>) -> (StatusCode, serde_json::Value) {
-    let req = Request::post("/extract/etc-card").header("content-type", "application/pdf");
+    post_pdf(app, "/extract/etc-card", body).await
+}
+
+async fn post_pdf(app: Router, path: &str, body: Vec<u8>) -> (StatusCode, serde_json::Value) {
+    let req = Request::post(path).header("content-type", "application/pdf");
     let resp = app
         .oneshot(req.body(Body::from(body)).unwrap())
         .await
@@ -412,4 +416,47 @@ async fn extract_etc_card_errors_like_extract() {
     let (status, body) = post_etc_card(app(Some(&server), true), red_pdf()).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert_eq!(body["error"], "parse");
+}
+
+/// 番号は架空値。空の番号は落ちる
+#[tokio::test]
+async fn extract_vehicle_document_returns_numbers_and_errors_like_extract() {
+    const PATH: &str = "/extract/vehicle-document";
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ok_text(
+            &serde_json::json!({"vehicle_numbers": ["テスト 100 あ 1234", " "]}).to_string(),
+        ))
+        .mount(&server)
+        .await;
+    let (status, body) = post_pdf(app(Some(&server), true), PATH, red_pdf()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        serde_json::json!({"vehicle_numbers": ["テスト 100 あ 1234"]})
+    );
+    let sent: serde_json::Value =
+        serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
+    let config = &sent["generationConfig"];
+    assert_eq!(config["responseMimeType"], "application/json");
+    assert_eq!(
+        config["responseSchema"]["properties"]["vehicle_numbers"]["type"],
+        "ARRAY"
+    );
+
+    let (status, body) = post_pdf(app(None, true), PATH, b"\x89PNG".to_vec()).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::UNSUPPORTED_MEDIA_TYPE, Some("not_pdf"))
+    );
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ok_text("not json"))
+        .mount(&server)
+        .await;
+    let (status, body) = post_pdf(app(Some(&server), true), PATH, red_pdf()).await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::BAD_GATEWAY, Some("parse"))
+    );
 }

@@ -6,3 +6,4 @@ pub mod etc_card;
 pub mod extract;
 pub mod gemini;
 pub mod redact;
+pub mod vehicle_document;

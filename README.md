@@ -51,6 +51,15 @@ auth-worker の `extractEtcCard` が呼ぶ)。PDF はそのまま Gemini に送�
   - `vehicle_number`: 原文どおり (全角数字だけ半角に)。全項目 null の行 (空行) は返さない。明細書でない PDF は `rows: []`
 - エラー: `/extract` と同じ (`X-Self-Company` は使わない)。ログは行数と null の個数だけ (番号は出さない)
 
+### `POST /extract/vehicle-document`
+
+車両の手続きの書類 (記入済みの帳票など) の PDF から、対象の車両の登録番号を Gemini で読む (ippoan/nuxt-vehicle-maintenance#16。
+auth-worker の `extractVehicleDocument` が呼ぶ)。PDF はそのまま Gemini に送る (全ページ)。
+
+- body: PDF のバイト列。上限 32 MiB
+- 200: `{"vehicle_numbers": ["…"]}` (原文の番号。見つからなければ `[]`)
+- エラー: `/extract` と同じ (`X-Self-Company` は使わない)。ログは個数だけ (番号は出さない)
+
 ### `GET /health`
 
 200 `ok` (`/healthz` は Cloud Run が使うので避けた)。
